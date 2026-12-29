@@ -39,6 +39,8 @@ from json import JSONEncoder
 from os import stat
 from typing import Any
 
+TAR_BLOCKSIZE = 512
+
 
 @dataclass
 class Stats:
@@ -53,6 +55,12 @@ class Stats:
     symlinkcounter: int = 0
     hardlinkcounter: int = 0
     devcounter: int = 0
+    headersize: int = 0
+    padding: int = 0
+
+    @property
+    def overhead(self) -> int:
+        return self.headersize + self.padding
 
     def to_dict(self) -> dict[str, str | int]:
         return {
@@ -60,6 +68,9 @@ class Stats:
             "name": self.name,
             "size": self.size,
             "filesize": self.filesize,
+            "headersize": self.headersize,
+            "padding": self.padding,
+            "overhead": self.overhead,
             "files": self.filecounter,
             "dirs": self.dircounter,
             "symlinks": self.symlinkcounter,
@@ -73,6 +84,9 @@ class Stats:
             f"name: {self.name}\n"
             f"size: {human_rounded_units(self.size, human=human)}\n"
             f"filesize: {human_rounded_units(self.filesize, human=human)}\n"
+            f"headersize: {human_rounded_units(self.headersize, human=human)}\n"
+            f"padding: {human_rounded_units(self.padding, human=human)}\n"
+            f"overhead: {human_rounded_units(self.overhead, human=human)}\n"
             f"files: {human_thousand_sep(self.filecounter, human=human)}\n"
             f"dirs: {human_thousand_sep(self.dircounter, human=human)}\n"
             f"symlinks: {human_thousand_sep(self.symlinkcounter, human=human)}\n"
@@ -86,6 +100,8 @@ class Stats:
 
         self.size += other.size
         self.filesize += other.filesize
+        self.headersize += other.headersize
+        self.padding += other.padding
         self.filecounter += other.filecounter
         self.dircounter += other.dircounter
         self.symlinkcounter += other.symlinkcounter
@@ -130,23 +146,44 @@ def human_rounded_units(number: int, *, human: bool) -> str:
     return f"{number}{units[counter - 1]}"
 
 
+def block_padding(size: int, blocksize: int = TAR_BLOCKSIZE) -> int:
+    """Return the block alignment padding for a payload of `size` bytes."""
+    if size <= 0:
+        return 0
+    return (blocksize - (size % blocksize)) % blocksize
+
+
 def tarstat(filename: str) -> Stats:
     with tarfile.open(filename, "r") as archive:
         info = archive.getmembers()
 
     result = Stats(filename)
+    prev_end = 0
     for member in info:
+        gap = max(0, member.offset - prev_end)
+        result.headersize += (member.offset_data - member.offset) + gap
         if member.isfile():
+            pad = block_padding(member.size)
             result.size += member.size
+            result.padding += pad
             result.filecounter += 1
-        if member.isdir():
+            prev_end = member.offset_data + member.size + pad
+        elif member.isdir():
             result.dircounter += 1
-        if member.issym():
+            prev_end = member.offset_data
+        elif member.issym():
             result.symlinkcounter += 1
-        if member.islnk():
+            prev_end = member.offset_data
+        elif member.islnk():
             result.hardlinkcounter += 1
-        if member.isdev():
+            prev_end = member.offset_data
+        elif member.isdev():
             result.devcounter += 1
+            prev_end = member.offset_data
+        else:
+            prev_end = member.offset_data
+            if member.size > 0:
+                prev_end += member.size + block_padding(member.size)
 
     result.filesize = stat(filename).st_size
     return result
