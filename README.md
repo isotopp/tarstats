@@ -50,6 +50,17 @@ uv run tarstats --human tests/testdata/testtar.tgz
 
 `--json` and `--human` are mutually exclusive.
 
+## Output fields
+
+- `type`: `archive` or `total`
+- `name`: archive path or `total`
+- `size`: accumulated uncompressed size of regular files in bytes
+- `filesize`: raw archive file size on disk in bytes
+- `headersize`: accumulated tar header bytes (including PAX/GNU extended headers)
+- `padding`: accumulated 512-byte block alignment padding for regular files in bytes
+- `overhead`: combined tar structure overhead (`headersize + padding`) in bytes
+- `files`, `dirs`, `symlinks`, `hardlinks`, `devices` (`dev` in JSON): entry counts
+
 ## Use as a module
 
 ```python
